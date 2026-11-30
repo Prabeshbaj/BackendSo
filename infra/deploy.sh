@@ -2,6 +2,7 @@
 # Package and create a change set for one stack. Never executes it (infra/CLAUDE.md rule 3).
 #
 #   ./infra/deploy.sh <stack> <env>      e.g. ./infra/deploy.sh storage dev
+#   EXECUTE=1 ./infra/deploy.sh <stack> <env>   human only: also execute and wait
 #
 # Stacks, in deploy order: bootstrap, storage, pipeline, api.
 # After reviewing the change set it prints, a human executes it:
@@ -66,6 +67,24 @@ CS="$(aws cloudformation list-change-sets --stack-name "$STACK_NAME" \
   --query "reverse(sort_by(Summaries,&CreationTime))[0].ChangeSetId" --output text)"
 aws cloudformation describe-change-set --change-set-name "$CS" \
   --query "Changes[].ResourceChange.[Action,LogicalResourceId,ResourceType,Replacement]" --output table
+if [[ "${EXECUTE:-0}" == "1" && "$CS" != "None" ]]; then
+  STATUS="$(aws cloudformation describe-change-set --change-set-name "$CS" --query Status --output text)"
+  if [[ "$STATUS" == "CREATE_COMPLETE" ]]; then
+    TYPE="$(aws cloudformation describe-change-set --change-set-name "$CS" --query ChangeSetType --output text 2>/dev/null || echo UPDATE)"
+    echo "== executing $CS"
+    aws cloudformation execute-change-set --change-set-name "$CS"
+    if [[ "$TYPE" == "CREATE" ]]; then
+      aws cloudformation wait stack-create-complete --stack-name "$STACK_NAME"
+    else
+      aws cloudformation wait stack-update-complete --stack-name "$STACK_NAME"
+    fi
+    aws cloudformation describe-stacks --stack-name "$STACK_NAME" --query "Stacks[0].StackStatus" --output text
+  else
+    echo "== nothing to execute (change set status $STATUS)"
+  fi
+  exit 0
+fi
+
 echo
 echo "Review it, then execute it yourself:"
 echo "  aws cloudformation execute-change-set --region $AWS_REGION --change-set-name $CS"
