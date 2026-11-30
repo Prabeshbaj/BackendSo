@@ -2,11 +2,11 @@
 
 | Layer | Tool | Where | Calls AWS? |
 |---|---|---|---|
-| Pure logic (schemas, diff, citations, Excel map) | pytest | `backend/tests/` | No |
+| Pure logic (schemas, diff check, citations, Excel map) | pytest | `backend/tests/` | No |
 | AWS-facing code (registry, handlers, Textract parsing) | pytest + `moto` or `botocore.stub.Stubber`, saved JSON responses | `backend/tests/` | No |
 | Templates | `cfn-lint`, plus pytest assertions on the parsed YAML (encryption, public access, IAM scope) | `infra/tests/` | No |
 | Integration | pytest, `@pytest.mark.aws`, dev account | `tests/integration/` | Yes, synthetic fixtures only |
-| Extraction quality | Eval harness over synthetic fixtures with expected extractions | `evals/` | Yes (Bedrock) |
+| Extraction and comparison quality | Eval harness over synthetic fixtures and fixture pairs with expected extractions and changes | `evals/` | Yes (Bedrock) |
 
 ## Rules
 
@@ -14,7 +14,9 @@
   `def test_fr12_flags_gap_between_periods()`.
 - Model output tests cover: valid parse, schema failure, `max_tokens`, `refusal`, "not stated",
   and a citation excerpt that is not on the cited page.
-- Comparison tests include a renumbered or reworded control pair and a period gap.
+- Comparison is Claude's (D-09): the diff check is unit tested with hand-written diffs; the
+  comparison prompt is scored by the eval on fixture pairs that include a renumbered or reworded
+  control pair, a period gap and an identical pair (no changes).
 - Prior-report lookup tests mix two vendors, two systems, SOC 1 and SOC 2 (D-24).
 - **Eval gate:** any change to the prompt version or model ID runs `evals/` and the PR shows
   the scores before and after. Targets are proposed in `requirements.md` §7 and open (O-7).
