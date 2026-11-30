@@ -50,9 +50,7 @@ docs disagree, or a requirement is unclear, stop and ask. Do not guess.
 
 ## Commands
 
-Filled in by T-01. Until then: `TODO`.
-
-- Quality gate (T-02): `make check`
+- Quality gate (T-02): `make check` (ruff, mypy, pytest, cfn-lint; run from the repo root)
 - Backend tests: see `backend/CLAUDE.md`
 - Templates and deploy: see `infra/CLAUDE.md`
 

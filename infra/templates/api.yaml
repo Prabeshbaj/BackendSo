@@ -1,0 +1,197 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  SOC Report Review Tool - API. One API Lambda (routes and Excel generation) behind an
+  API Gateway HTTP API with a JWT authorizer that validates Okta tokens
+  (architecture section 2, D-05a, D-15 proposed, T-20).
+
+# D-15 is Proposed and O-3 / O-12 are Open. This stack follows D-15 for dev only and is not
+# deployed until Prabesh confirms. Cognito is not used (D-05a).
+
+Metadata:
+  cfn-lint:
+    config:
+      ignore_checks:
+        - W3002  # Local Code / DefinitionS3Location paths are rewritten by `cloudformation package`.
+
+Parameters:
+  Env:
+    Type: String
+    AllowedPattern: "^[a-z][a-z0-9-]{1,15}$"
+    Description: Environment name, e.g. dev.
+  OktaIssuerUrl:
+    Type: String
+    AllowedPattern: "^https://.+"
+    Description: >-
+      Okta authorization server issuer, e.g. https://<org>.okta.com/oauth2/<server-id>.
+      Open (O-12); no default on purpose.
+  OktaAudience:
+    Type: String
+    MinLength: 1
+    Description: Expected `aud` claim of the Okta access token. Open (O-12); no default.
+  CorsAllowedOrigins:
+    Type: CommaDelimitedList
+    Description: SPA origins allowed to call the API.
+  LambdaRuntime:
+    Type: String
+    Default: python3.13
+
+Resources:
+  ApiLogGroup:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/soc-${Env}-api"
+      # No RetentionInDays: retention is open (O-9).
+
+  ApiAccessLogGroup:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      LogGroupName: !Sub "/aws/apigateway/soc-${Env}-api"
+
+  ApiRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "soc-${Env}-api"
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: lambda.amazonaws.com }
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+      Policies:
+        - PolicyName: api
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: Logs
+                Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !Sub "${ApiLogGroup.Arn}:*"
+              # Vendor, report, compare and EDIT# items; GSI1 lists vendors.
+              - Sid: Registry
+                Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:PutItem
+                  - dynamodb:UpdateItem
+                  - dynamodb:Query
+                  # Transactions (edit + status in one write) need only the item actions above.
+                  - dynamodb:ConditionCheckItem
+                Resource:
+                  - { "Fn::ImportValue": !Sub "soc-${Env}-RegistryTableArn" }
+                  - !Sub
+                    - "${TableArn}/index/*"
+                    - TableArn: { "Fn::ImportValue": !Sub "soc-${Env}-RegistryTableArn" }
+              # Presigned PUT for report.pdf, presigned GET for PDFs/diff/Excel, and writing
+              # comparison.xlsx. The presigned URL carries this role's permissions.
+              - Sid: ReportObjects
+                Effect: Allow
+                Action: [s3:GetObject, s3:PutObject]
+                Resource: !Sub
+                  - "${BucketArn}/vendors/*"
+                  - BucketArn: { "Fn::ImportValue": !Sub "soc-${Env}-ReportsBucketArn" }
+              - Sid: ExcelTemplate
+                Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub
+                  - "${BucketArn}/templates/*"
+                  - BucketArn: { "Fn::ImportValue": !Sub "soc-${Env}-ReportsBucketArn" }
+              - Sid: DataKey
+                Effect: Allow
+                Action: [kms:Decrypt, kms:GenerateDataKey]
+                Resource: { "Fn::ImportValue": !Sub "soc-${Env}-DataKeyArn" }
+
+  ApiFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub "soc-${Env}-api"
+      Runtime: !Ref LambdaRuntime
+      Architectures: [arm64]
+      Handler: handlers.api.handler
+      Code: ../build/lambda
+      Role: !GetAtt ApiRole.Arn
+      # HTTP API integrations time out at 30 s [verify current quota].
+      Timeout: 29
+      MemorySize: 1024
+      LoggingConfig:
+        LogGroup: !Ref ApiLogGroup
+      Environment:
+        Variables:
+          BUCKET_NAME: { "Fn::ImportValue": !Sub "soc-${Env}-ReportsBucketName" }
+          TABLE_NAME: { "Fn::ImportValue": !Sub "soc-${Env}-RegistryTableName" }
+
+  HttpApi:
+    Type: AWS::ApiGatewayV2::Api
+    Properties:
+      Name: !Sub "soc-${Env}-api"
+      ProtocolType: HTTP
+      CorsConfiguration:
+        AllowOrigins: !Ref CorsAllowedOrigins
+        AllowMethods: [GET, POST, PUT, PATCH, DELETE, OPTIONS]
+        AllowHeaders: [authorization, content-type]
+        MaxAge: 3600
+
+  OktaAuthorizer:
+    Type: AWS::ApiGatewayV2::Authorizer
+    Properties:
+      ApiId: !Ref HttpApi
+      Name: okta-jwt
+      AuthorizerType: JWT
+      IdentitySource: ["$request.header.Authorization"]
+      JwtConfiguration:
+        Issuer: !Ref OktaIssuerUrl
+        Audience: [!Ref OktaAudience]
+
+  ApiIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref HttpApi
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !GetAtt ApiFunction.Arn
+      PayloadFormatVersion: "2.0"
+
+  # Every route requires a valid Okta token. Role checks happen in the Lambda (security.md).
+  DefaultRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref HttpApi
+      RouteKey: "ANY /{proxy+}"
+      AuthorizationType: JWT
+      AuthorizerId: !Ref OktaAuthorizer
+      Target: !Sub "integrations/${ApiIntegration}"
+
+  ApiStage:
+    Type: AWS::ApiGatewayV2::Stage
+    Properties:
+      ApiId: !Ref HttpApi
+      StageName: "$default"
+      AutoDeploy: true
+      DefaultRouteSettings:
+        ThrottlingBurstLimit: 50
+        ThrottlingRateLimit: 20
+      AccessLogSettings:
+        DestinationArn: !GetAtt ApiAccessLogGroup.Arn
+        Format: >-
+          {"requestId":"$context.requestId","routeKey":"$context.routeKey",
+          "status":"$context.status","sub":"$context.authorizer.claims.sub",
+          "latencyMs":"$context.responseLatency","error":"$context.authorizer.error"}
+
+  ApiInvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref ApiFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${HttpApi}/*/*"
+
+Outputs:
+  ApiUrl:
+    Value: !GetAtt HttpApi.ApiEndpoint
+    Export:
+      Name: !Sub "soc-${Env}-ApiUrl"

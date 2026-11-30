@@ -1,0 +1,172 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  SOC Report Review Tool - storage. Customer-managed KMS key, reports bucket and the
+  DynamoDB registry table with GSI1 and GSI2 (architecture section 8, D-13, T-11).
+
+Parameters:
+  Env:
+    Type: String
+    AllowedPattern: "^[a-z][a-z0-9-]{1,15}$"
+    Description: Environment name, e.g. dev.
+  CorsAllowedOrigins:
+    Type: CommaDelimitedList
+    Description: >-
+      Origins allowed to PUT/GET the reports bucket with presigned URLs (the SPA). For dev,
+      the local Vite server.
+
+Resources:
+  # ---------------------------------------------------------------- KMS
+  DataKey:
+    Type: AWS::KMS::Key
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Description: !Sub "soc-${Env} reports bucket and registry table"
+      EnableKeyRotation: true
+      KeyPolicy:
+        Version: "2012-10-17"
+        Statement:
+          # Account root gets full control so IAM policies decide who can use the key.
+          # Each role's own policy grants it only the kms actions it needs.
+          - Sid: AllowAccountIamPolicies
+            Effect: Allow
+            Principal:
+              AWS: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:root"
+            Action: "kms:*"
+            Resource: "*"
+
+  DataKeyAlias:
+    Type: AWS::KMS::Alias
+    Properties:
+      AliasName: !Sub "alias/soc-${Env}-data"
+      TargetKeyId: !Ref DataKey
+
+  # ---------------------------------------------------------------- S3
+  ReportsBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketName: !Sub "soc-${Env}-reports-${AWS::AccountId}-${AWS::Region}"
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: aws:kms
+              KMSMasterKeyID: !GetAtt DataKey.Arn
+            BucketKeyEnabled: true
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      VersioningConfiguration:
+        Status: Enabled
+      # Sends Object Created events to EventBridge; pipeline.yaml has the rule (T-19).
+      NotificationConfiguration:
+        EventBridgeConfiguration:
+          EventBridgeEnabled: true
+      CorsConfiguration:
+        CorsRules:
+          - AllowedMethods: [PUT, GET]
+            AllowedOrigins: !Ref CorsAllowedOrigins
+            AllowedHeaders: ["*"]
+            ExposedHeaders: [ETag]
+            MaxAge: 3000
+      # No lifecycle expiry: retention is open (O-9).
+      Tags:
+        - Key: Project
+          Value: soc-review
+        - Key: Env
+          Value: !Ref Env
+
+  ReportsBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref ReportsBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: "*"
+            Action: "s3:*"
+            Resource:
+              - !GetAtt ReportsBucket.Arn
+              - !Sub "${ReportsBucket.Arn}/*"
+            Condition:
+              Bool:
+                aws:SecureTransport: "false"
+
+  # ---------------------------------------------------------------- DynamoDB
+  RegistryTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      # Name fixed by D-13. One environment per account; matches the live dev table
+      # (changing the name would replace the table).
+      TableName: soc-registry
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - { AttributeName: PK, AttributeType: S }
+        - { AttributeName: SK, AttributeType: S }
+        - { AttributeName: GSI1PK, AttributeType: S }
+        - { AttributeName: GSI1SK, AttributeType: S }
+        - { AttributeName: GSI2PK, AttributeType: S }
+        - { AttributeName: GSI2SK, AttributeType: S }
+      KeySchema:
+        - { AttributeName: PK, KeyType: HASH }
+        - { AttributeName: SK, KeyType: RANGE }
+      GlobalSecondaryIndexes:
+        # GSI1: list and search vendors. GSI1PK = "VENDOR", GSI1SK = vendor name.
+        - IndexName: GSI1
+          KeySchema:
+            - { AttributeName: GSI1PK, KeyType: HASH }
+            - { AttributeName: GSI1SK, KeyType: RANGE }
+          Projection:
+            ProjectionType: ALL
+        # GSI2: prior-report lookup. GSI2PK = VENDOR#<id>#<reportType>#<system>,
+        # GSI2SK = periodEnd. The vendor id in the key means it never returns another vendor.
+        - IndexName: GSI2
+          KeySchema:
+            - { AttributeName: GSI2PK, KeyType: HASH }
+            - { AttributeName: GSI2SK, KeyType: RANGE }
+          Projection:
+            ProjectionType: ALL
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: true
+        SSEType: KMS
+        KMSMasterKeyId: !GetAtt DataKey.Arn
+      DeletionProtectionEnabled: true
+      Tags:
+        - Key: Project
+          Value: soc-review
+        - Key: Env
+          Value: !Ref Env
+
+Outputs:
+  DataKeyArn:
+    Value: !GetAtt DataKey.Arn
+    Export:
+      Name: !Sub "soc-${Env}-DataKeyArn"
+  ReportsBucketName:
+    Value: !Ref ReportsBucket
+    Export:
+      Name: !Sub "soc-${Env}-ReportsBucketName"
+  ReportsBucketArn:
+    Value: !GetAtt ReportsBucket.Arn
+    Export:
+      Name: !Sub "soc-${Env}-ReportsBucketArn"
+  RegistryTableName:
+    Value: !Ref RegistryTable
+    Export:
+      Name: !Sub "soc-${Env}-RegistryTableName"
+  RegistryTableArn:
+    Value: !GetAtt RegistryTable.Arn
+    Export:
+      Name: !Sub "soc-${Env}-RegistryTableArn"

@@ -1,0 +1,408 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  SOC Report Review Tool - pipeline. Step Lambdas (collect_text, extract, compare), the Step
+  Functions state machine, the EventBridge rule on report upload, and one least-privilege IAM
+  role per component (architecture sections 3 and 5, D-05, T-18, T-19).
+
+# Local paths below (Code, DefinitionS3Location) are rewritten to S3 by
+# `aws cloudformation package`; run through infra/deploy.sh, which stages infra/build/lambda.
+
+Metadata:
+  cfn-lint:
+    config:
+      ignore_checks:
+        - W3002  # Local Code / DefinitionS3Location paths are rewritten by `cloudformation package`.
+
+Parameters:
+  Env:
+    Type: String
+    AllowedPattern: "^[a-z][a-z0-9-]{1,15}$"
+    Description: Environment name, e.g. dev.
+  BedrockModelId:
+    Type: String
+    Description: >-
+      Model ID or inference profile ID the Lambdas call, e.g. us.anthropic.claude-sonnet-5-5.
+      Approved model is open (O-2) and the model choice is D-19, so it is never hard-coded.
+  BedrockFoundationModelId:
+    Type: String
+    Description: >-
+      The foundation model behind BedrockModelId, e.g. anthropic.claude-sonnet-5-5. Needed
+      because an inference profile routes to the foundation model in other regions.
+  LambdaRuntime:
+    Type: String
+    Default: python3.13
+    Description: >-
+      python3.13 is supported with deprecation projected 2029-06-30 (AWS Lambda runtimes page,
+      checked 2026-11-29).
+
+Resources:
+  # ================================================================ Log groups
+  # No RetentionInDays: retention is open (O-9). Logs never contain report text (security.md).
+  CollectTextLogGroup:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/soc-${Env}-collect-text"
+  ExtractLogGroup:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/soc-${Env}-extract"
+  CompareLogGroup:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/soc-${Env}-compare"
+  StateMachineLogGroup:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      LogGroupName: !Sub "/aws/vendedlogs/states/soc-${Env}-pipeline"
+
+  # ================================================================ IAM roles
+  CollectTextRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "soc-${Env}-collect-text"
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: lambda.amazonaws.com }
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+      Policies:
+        - PolicyName: collect-text
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: Logs
+                Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !Sub "${CollectTextLogGroup.Arn}:*"
+              # Read-only: pages through the results of a job the state machine started.
+              # Textract has no resource-level permissions, hence "*".
+              - Sid: TextractReadResults
+                Effect: Allow
+                Action: textract:GetDocumentAnalysis
+                Resource: "*"
+              - Sid: ReportObjects
+                Effect: Allow
+                Action: [s3:GetObject, s3:PutObject]
+                Resource: !Sub
+                  - "${BucketArn}/vendors/*"
+                  - BucketArn: { "Fn::ImportValue": !Sub "soc-${Env}-ReportsBucketArn" }
+              - Sid: DataKey
+                Effect: Allow
+                Action: [kms:Decrypt, kms:GenerateDataKey]
+                Resource: { "Fn::ImportValue": !Sub "soc-${Env}-DataKeyArn" }
+
+  ExtractRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "soc-${Env}-extract"
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: lambda.amazonaws.com }
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+      Policies:
+        - PolicyName: extract
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: Logs
+                Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !Sub "${ExtractLogGroup.Arn}:*"
+              - Sid: ReportObjects
+                Effect: Allow
+                Action: [s3:GetObject, s3:PutObject]
+                Resource: !Sub
+                  - "${BucketArn}/vendors/*"
+                  - BucketArn: { "Fn::ImportValue": !Sub "soc-${Env}-ReportsBucketArn" }
+              - Sid: DataKey
+                Effect: Allow
+                Action: [kms:Decrypt, kms:GenerateDataKey]
+                Resource: { "Fn::ImportValue": !Sub "soc-${Env}-DataKeyArn" }
+              - Sid: ReportItem
+                Effect: Allow
+                Action: [dynamodb:GetItem, dynamodb:UpdateItem]
+                Resource: { "Fn::ImportValue": !Sub "soc-${Env}-RegistryTableArn" }
+              # bedrock-runtime endpoint (InvokeModel / Converse). Inference profile in this
+              # region plus the foundation model in any region the profile routes to.
+              # Pattern from AWS "Prerequisites for inference profiles" [unverified for 5.5].
+              - Sid: BedrockRuntime
+                Effect: Allow
+                Action: [bedrock:InvokeModel, bedrock:InvokeModelWithResponseStream]
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/${BedrockModelId}"
+                  - !Sub "arn:${AWS::Partition}:bedrock:*::foundation-model/${BedrockFoundationModelId}"
+                  - !Sub "arn:${AWS::Partition}:bedrock:::foundation-model/${BedrockFoundationModelId}"
+              # bedrock-mantle endpoint (Anthropic SDK AnthropicBedrockMantle). Which endpoint
+              # is approved is open (O-13), so both are granted in dev. Action name from the
+              # Claude Code Bedrock docs; resource-level scoping not found [unverified].
+              - Sid: BedrockMantle
+                Effect: Allow
+                Action: bedrock-mantle:CreateInference
+                Resource: "*"
+
+  CompareRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "soc-${Env}-compare"
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: lambda.amazonaws.com }
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+      Policies:
+        - PolicyName: compare
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: Logs
+                Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !Sub "${CompareLogGroup.Arn}:*"
+              - Sid: ReportObjects
+                Effect: Allow
+                Action: [s3:GetObject, s3:PutObject]
+                Resource: !Sub
+                  - "${BucketArn}/vendors/*"
+                  - BucketArn: { "Fn::ImportValue": !Sub "soc-${Env}-ReportsBucketArn" }
+              - Sid: DataKey
+                Effect: Allow
+                Action: [kms:Decrypt, kms:GenerateDataKey]
+                Resource: { "Fn::ImportValue": !Sub "soc-${Env}-DataKeyArn" }
+              # Prior-report lookup on GSI2 (D-24) and status updates on report/compare items.
+              - Sid: Registry
+                Effect: Allow
+                Action: [dynamodb:GetItem, dynamodb:PutItem, dynamodb:UpdateItem, dynamodb:Query]
+                Resource:
+                  - { "Fn::ImportValue": !Sub "soc-${Env}-RegistryTableArn" }
+                  - !Sub
+                    - "${TableArn}/index/GSI2"
+                    - TableArn: { "Fn::ImportValue": !Sub "soc-${Env}-RegistryTableArn" }
+              - Sid: BedrockRuntime
+                Effect: Allow
+                Action: [bedrock:InvokeModel, bedrock:InvokeModelWithResponseStream]
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/${BedrockModelId}"
+                  - !Sub "arn:${AWS::Partition}:bedrock:*::foundation-model/${BedrockFoundationModelId}"
+                  - !Sub "arn:${AWS::Partition}:bedrock:::foundation-model/${BedrockFoundationModelId}"
+              - Sid: BedrockMantle
+                Effect: Allow
+                Action: bedrock-mantle:CreateInference
+                Resource: "*"
+
+  StateMachineRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "soc-${Env}-pipeline-sfn"
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: states.amazonaws.com }
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+      Policies:
+        - PolicyName: pipeline-sfn
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: Textract
+                Effect: Allow
+                Action: [textract:StartDocumentAnalysis, textract:GetDocumentAnalysis]
+                Resource: "*"
+              # Textract reads the PDF with the caller's permissions, so this role needs read
+              # access to the object and its KMS key [unverified: confirm on first run].
+              - Sid: ReadReportPdf
+                Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub
+                  - "${BucketArn}/vendors/*"
+                  - BucketArn: { "Fn::ImportValue": !Sub "soc-${Env}-ReportsBucketArn" }
+              - Sid: DataKey
+                Effect: Allow
+                Action: kms:Decrypt
+                Resource: { "Fn::ImportValue": !Sub "soc-${Env}-DataKeyArn" }
+              - Sid: InvokeSteps
+                Effect: Allow
+                Action: lambda:InvokeFunction
+                Resource:
+                  - !GetAtt CollectTextFunction.Arn
+                  - !GetAtt ExtractFunction.Arn
+                  - !GetAtt CompareFunction.Arn
+              - Sid: MarkFailed
+                Effect: Allow
+                Action: dynamodb:UpdateItem
+                Resource: { "Fn::ImportValue": !Sub "soc-${Env}-RegistryTableArn" }
+              - Sid: DataKeyForTable
+                Effect: Allow
+                Action: [kms:Encrypt, kms:GenerateDataKey]
+                Resource: { "Fn::ImportValue": !Sub "soc-${Env}-DataKeyArn" }
+              # Required by Step Functions log delivery; these actions do not support
+              # resource-level permissions (Step Functions logging docs).
+              - Sid: LogDelivery
+                Effect: Allow
+                Action:
+                  - logs:CreateLogDelivery
+                  - logs:GetLogDelivery
+                  - logs:UpdateLogDelivery
+                  - logs:DeleteLogDelivery
+                  - logs:ListLogDeliveries
+                  - logs:PutResourcePolicy
+                  - logs:DescribeResourcePolicies
+                  - logs:DescribeLogGroups
+                Resource: "*"
+
+  UploadRuleRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "soc-${Env}-upload-rule"
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: events.amazonaws.com }
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+      Policies:
+        - PolicyName: start-pipeline
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: states:StartExecution
+                Resource: !Ref PipelineStateMachine
+
+  # ================================================================ Lambdas
+  CollectTextFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub "soc-${Env}-collect-text"
+      Runtime: !Ref LambdaRuntime
+      Architectures: [arm64]
+      Handler: handlers.collect_text.handler
+      Code: ../build/lambda
+      Role: !GetAtt CollectTextRole.Arn
+      Timeout: 300
+      MemorySize: 1024
+      LoggingConfig:
+        LogGroup: !Ref CollectTextLogGroup
+      Environment:
+        Variables:
+          BUCKET_NAME: { "Fn::ImportValue": !Sub "soc-${Env}-ReportsBucketName" }
+
+  ExtractFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub "soc-${Env}-extract"
+      Runtime: !Ref LambdaRuntime
+      Architectures: [arm64]
+      Handler: handlers.extract.handler
+      Code: ../build/lambda
+      Role: !GetAtt ExtractRole.Arn
+      Timeout: 900
+      MemorySize: 1024
+      LoggingConfig:
+        LogGroup: !Ref ExtractLogGroup
+      Environment:
+        Variables:
+          BUCKET_NAME: { "Fn::ImportValue": !Sub "soc-${Env}-ReportsBucketName" }
+          TABLE_NAME: { "Fn::ImportValue": !Sub "soc-${Env}-RegistryTableName" }
+          MODEL_ID: !Ref BedrockModelId
+
+  CompareFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub "soc-${Env}-compare"
+      Runtime: !Ref LambdaRuntime
+      Architectures: [arm64]
+      Handler: handlers.compare.handler
+      Code: ../build/lambda
+      Role: !GetAtt CompareRole.Arn
+      Timeout: 900
+      MemorySize: 1024
+      LoggingConfig:
+        LogGroup: !Ref CompareLogGroup
+      Environment:
+        Variables:
+          BUCKET_NAME: { "Fn::ImportValue": !Sub "soc-${Env}-ReportsBucketName" }
+          TABLE_NAME: { "Fn::ImportValue": !Sub "soc-${Env}-RegistryTableName" }
+          MODEL_ID: !Ref BedrockModelId
+
+  # ================================================================ State machine
+  PipelineStateMachine:
+    Type: AWS::StepFunctions::StateMachine
+    Properties:
+      StateMachineName: !Sub "soc-${Env}-pipeline"
+      StateMachineType: STANDARD
+      RoleArn: !GetAtt StateMachineRole.Arn
+      DefinitionS3Location: ../state_machine.asl.json
+      DefinitionSubstitutions:
+        CollectTextFunctionArn: !GetAtt CollectTextFunction.Arn
+        ExtractFunctionArn: !GetAtt ExtractFunction.Arn
+        CompareFunctionArn: !GetAtt CompareFunction.Arn
+        RegistryTableName: { "Fn::ImportValue": !Sub "soc-${Env}-RegistryTableName" }
+      LoggingConfiguration:
+        Level: ERROR
+        # Execution input/output holds S3 keys only, but keep it out of logs anyway.
+        IncludeExecutionData: false
+        Destinations:
+          - CloudWatchLogsLogGroup:
+              LogGroupArn: !GetAtt StateMachineLogGroup.Arn
+
+  # ================================================================ Trigger
+  # S3 -> EventBridge (enabled on the bucket in storage.yaml) -> this rule -> state machine.
+  ReportUploadedRule:
+    Type: AWS::Events::Rule
+    Properties:
+      Name: !Sub "soc-${Env}-report-uploaded"
+      Description: Starts the pipeline when a report.pdf is uploaded under vendors/.
+      State: ENABLED
+      EventPattern:
+        source: [aws.s3]
+        detail-type: [Object Created]
+        detail:
+          bucket:
+            name:
+              - { "Fn::ImportValue": !Sub "soc-${Env}-ReportsBucketName" }
+          object:
+            key:
+              - wildcard: "vendors/*/*/*/report.pdf"
+      Targets:
+        - Id: pipeline
+          Arn: !Ref PipelineStateMachine
+          RoleArn: !GetAtt UploadRuleRole.Arn
+          InputTransformer:
+            InputPathsMap:
+              bucket: "$.detail.bucket.name"
+              key: "$.detail.object.key"
+            InputTemplate: '{"bucket": <bucket>, "key": <key>}'
+
+Outputs:
+  StateMachineArn:
+    Value: !Ref PipelineStateMachine
+    Export:
+      Name: !Sub "soc-${Env}-StateMachineArn"
