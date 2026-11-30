@@ -8,6 +8,8 @@ Draft v0.2, 2026-11-22. Numeric targets marked "proposed" need agreement from th
 >   SOC 1 and SOC 2, Type I and Type II (D-25). Bridge letters open (O-10).
 > - FR-16: one analyst signs off (D-28).
 > - FR-18: v1 export is the Excel comparison filled from the reviewed diff (D-26, O-16).
+> - FR-10 to FR-12: Claude produces the change list from the two structured extractions; code
+>   validates it (D-09, changed 2026-11-29).
 >   PDF/Word export and saving to SharePoint are not in v1.
 > - Storage is DynamoDB + S3 (D-13); infrastructure is CloudFormation (D-16).
 
