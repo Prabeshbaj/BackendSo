@@ -38,7 +38,9 @@ docs disagree, or a requirement is unclear, stop and ask. Do not guess.
    `tests/fixtures/generate.py`. Real reports wait for InfoSec and Legal (O-4).
 3. **Scope is SOC 1 and SOC 2, Type I and Type II** (D-25). Bridge letters are open (O-10).
 4. **Compare like with like:** same vendor, same system, same report type only (D-24).
-5. **Comparison is computed in code** (D-09). Claude extracts and explains; it never compares.
+5. **Claude compares the two structured extractions, never the PDFs** (D-09). Code validates
+   the diff against its Pydantic schema and checks every referenced item and citation exists in
+   the two extractions. Every change is shown as "suggested"; the analyst decides.
 6. **Every extracted item carries `page` and a verbatim `excerpt`**, checked in code against
    the Textract text of that page (D-10).
 7. **Check current docs before using a model ID, limit, quota or price.** Do not rely on

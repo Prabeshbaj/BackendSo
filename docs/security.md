@@ -17,7 +17,7 @@ against current AWS documentation or InfoSec.
 
 - Report text is untrusted (NFR-04): user message only, inside `<report>` tags, never in the
   system prompt.
-- Model output is parsed with Pydantic and cited excerpts are verified in code (D-10), so an
+- Model output (extraction and diff) is parsed with Pydantic, and cited excerpts and diff references are verified in code (D-09, D-10), so an
   injected instruction cannot add an unverified finding silently.
 - The model has no tools and no write access; it returns JSON only.
 
