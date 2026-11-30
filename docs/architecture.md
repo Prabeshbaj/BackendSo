@@ -36,9 +36,9 @@ How it works:
    vendor was saved when last year's report was uploaded. Claude gets both JSON files and returns
    the change list: added, removed, modified and possibly renamed items, each with a one-line
    explanation and a *suggested* positive / negative / neutral tag.
-3. **Code checks Claude's change list** before anyone sees it: it must match the diff schema,
-   and every change must point at items, pages and excerpts that exist in the two JSON files.
-   The analyst confirms, edits or rejects every row.
+3. **No code check of the changes.** Code only parses Claude's output into the diff schema; the
+   change list goes to the analyst as Claude returned it, labelled "suggested". The analyst
+   confirms, edits or rejects every row.
 4. **The Excel file is filled by code** (`openpyxl`) from the reviewed diff.
 
 The tool never approves or rejects a vendor. The Excel output leaves the conclusion and
@@ -93,16 +93,15 @@ Add later only when needed: **Aurora** (if the risk team wants cross-vendor SQL 
     Validation failure or cut-off output → `status=FAILED` with the reason. Never a partial
     result shown as complete.
 
-**E. Compare (Claude, checked by code)**
+**E. Compare (Claude)**
 11. `compare` Lambda finds the prior report: **same vendor, same report type (SOC 1 with SOC 1,
     SOC 2 with SOC 2) and same system**, latest period ending before this one. Never another
     vendor. If none: `status=NO_PRIOR`, UI shows the single-report summary only.
 12. One Claude call gets both `extraction.json` files (no report text) and returns the diff:
     every change with category, type, prior and current item references, a one-line
     explanation and a *suggested* impact tag (section 7).
-13. Code validates the diff against the Pydantic schema and checks every referenced item, page
-    and excerpt exists in the two extractions. Changes that fail are marked "not verified".
-    Schema failure or cut-off output → `status=FAILED` with the reason.
+13. Code parses the output into the Pydantic `Diff` schema. It does not check the changes
+    themselves (D-09). Parse failure, refusal or cut-off output → `status=FAILED` with the reason.
 14. Saves `diff.json`, sets `status=READY_FOR_REVIEW`.
 
 **F. Review and export**
@@ -355,7 +354,7 @@ Model choice: keep the old D-19 approach. Run Sonnet 5.5 and Opus 5.5 on the sam
 reports and pick the cheaper one that meets accuracy. Opus 5.5 defaults to `medium` effort, so
 set effort explicitly once you test.
 
-## 7. Comparison (Claude, checked by code)
+## 7. Comparison (Claude)
 
 Only reports of the **same vendor, same report type and same system** are compared: SOC 1 with
 SOC 1, SOC 2 with SOC 2 (D-24). Claude compares the two structured extractions, never the PDFs
@@ -363,7 +362,8 @@ or the page text (D-09; whole-document comparison stays a baseline only, D-22).
 
 Why Claude and not key matching: vendors reword CUECs, renumber controls and rename subservice
 organisations. Code matching on IDs or text similarity misses these or reports them as one
-removal plus one addition. Claude can match them, and code then checks the result.
+removal plus one addition. Claude can match them. The comparison is fully Claude's: code does
+not re-check the changes (D-09, changed 2026-11-30).
 
 ```python
 from typing import Literal
@@ -372,7 +372,7 @@ from pydantic import BaseModel
 class ItemRef(BaseModel):
     item_id: str          # id of the item in that year's extraction.json
     page: int
-    excerpt: str          # copied from that item in the extraction
+    excerpt: str          # copied by Claude from that item in the extraction (not re-checked)
 
 class Change(BaseModel):
     category: str         # exceptions, cuecs, subservice_orgs, period, opinion, ...
@@ -382,18 +382,9 @@ class Change(BaseModel):
     current: ItemRef | None
     explanation: str
     suggested_impact: Literal["positive", "negative", "neutral"]
-    verified: bool = True # set by check(), never by the model
 
 class Diff(BaseModel):
     changes: list[Change]
-
-def check(diff: Diff, prior, curr) -> Diff:
-    """Mark any change whose references are not in the extractions (D-09, D-10)."""
-    for c in diff.changes:
-        ok = all(ref_exists(r, ext) for r, ext in ((c.prior, prior), (c.current, curr)) if r)
-        ok &= shape_ok(c)   # added: current only; removed: prior only; modified: both
-        c.verified = ok     # the UI shows "not verified" on False
-    return diff
 ```
 
 Inputs to the call: both extractions as JSON (small; no report text), the report type, and the
@@ -406,7 +397,7 @@ is not the current start; report a Type I to Type II change (or the reverse); re
 identical items; use `possible_rename` when wording changed but the obligation looks the same.
 
 Trade-off: the result is no longer deterministic. Mitigations: pinned model ID and prompt
-version (NFR-06), temperature 0 where the model allows it **[verify]**, the code check above, the
+version (NFR-06), temperature 0 where the model allows it **[verify]**, the
 eval gate on change recall and precision (T-14), and analyst review of every row.
 
 Cost: one extra Bedrock call per comparison, with two extraction JSON files as input. Expected
@@ -478,7 +469,7 @@ drops in without code changes. Prabesh will share the template later.
 |---|---|---|
 | D-01 AWS only, D-02 Claude via Bedrock | Keep | Unchanged |
 | D-08 analyst makes every decision | Keep | Unchanged |
-| D-09 comparison | Changed 2026-11-29 | Claude compares the structured extractions; code validates (section 7) |
+| D-09 comparison | Changed 2026-11-29, 2026-11-30 | Claude does the comparison; code only parses the output, no code check (section 7) |
 | D-10 citations verified in code | Keep | Against Textract page text |
 | D-14 Textract | Keep, confirmed | Prabesh confirmed 2026-11-26 |
 | D-05 Step Functions | Keep, smaller | 4 steps instead of 7, because Textract is async |

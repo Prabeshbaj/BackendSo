@@ -22,7 +22,7 @@ Python 3.12+, Pydantic v2, boto3, `anthropic[bedrock]` SDK (D-20, proposed; conf
 
 ## Commands (filled in by T-01)
 
-- Tests: `TODO` (e.g. `cd backend && uv run pytest`; one file: `uv run pytest tests/test_diff_check.py`)
+- Tests: `TODO` (e.g. `cd backend && uv run pytest`; one file: `uv run pytest tests/test_citations.py`)
 - Lint and typecheck: `TODO` (e.g. `uv run ruff check . && uv run mypy .`)
 - Evals: `TODO`
 
@@ -31,12 +31,11 @@ Python 3.12+, Pydantic v2, boto3, `anthropic[bedrock]` SDK (D-20, proposed; conf
 ```
 backend/
   soc/
-    schemas.py        Pydantic models: Cited, Soc1Extraction, Soc2Extraction, Change
+    schemas.py        Pydantic models: Cited, Soc1Extraction, Soc2Extraction, Diff, Change
     textract.py       Textract blocks -> pages.json
     citations.py      Excerpt verification against page text
     extract.py        Bedrock call, prompt, validation
     compare.py        Bedrock call: Claude compares the two extractions -> Diff (D-09)
-    diff_check.py     Validates Claude's Diff: schema, item/page/excerpt references
     excel.py          Template filling via template-map.json
     registry.py       DynamoDB access (vendors, reports, comparisons, edits)
   handlers/           collect_text.py, extract.py, compare.py (steps), api.py (API Lambda)
