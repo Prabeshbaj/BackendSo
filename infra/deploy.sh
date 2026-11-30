@@ -68,5 +68,5 @@ aws cloudformation describe-change-set --change-set-name "$CS" \
   --query "Changes[].ResourceChange.[Action,LogicalResourceId,ResourceType,Replacement]" --output table
 echo
 echo "Review it, then execute it yourself:"
-echo "  aws cloudformation execute-change-set --change-set-name $CS"
-echo "  aws cloudformation wait stack-create-complete --stack-name $STACK_NAME   # or stack-update-complete"
+echo "  aws cloudformation execute-change-set --region $AWS_REGION --change-set-name $CS"
+echo "  aws cloudformation wait stack-update-complete --region $AWS_REGION --stack-name $STACK_NAME   # stack-create-complete for a new stack"
