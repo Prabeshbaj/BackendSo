@@ -1,7 +1,7 @@
 """API Lambda (placeholder until T-20). Routes and Excel generation live here.
 
-API Gateway's JWT authorizer has already validated the Okta token; role checks are done here
-from the claims (docs/security.md).
+Dev has no authorizer yet (Prabesh, 2026-11-30); Okta claims and role checks come later
+(D-05a, docs/security.md).
 """
 
 import json

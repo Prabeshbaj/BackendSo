@@ -17,7 +17,9 @@ CI/CD is deferred.
    through results. `backend/tests/test_templates.py` asserts this.
 5. **Encryption and access:** KMS on buckets and table, block public access, versioning,
    PITR on DynamoDB. Retention is open (O-9): no lifecycle expiry until it is answered.
-6. **API Gateway type and authorizer depend on O-3 and O-12** (D-15 proposed). Do not pick one.
+6. **API Gateway:** dev uses an HTTP API with **no authorizer** (Prabesh, 2026-11-30). Okta
+   (D-05a) and the authorizer type (D-15, O-3, O-12) must be added before any shared or
+   real-data environment.
 
 ## Commands
 

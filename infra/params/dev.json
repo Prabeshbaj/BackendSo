@@ -12,9 +12,7 @@
     "BedrockFoundationModelId": "anthropic.claude-sonnet-5-5"
   },
   "api": {
-    "_comment": "Okta values are open (O-12). Fill these in before deploying the api stack.",
-    "OktaIssuerUrl": "",
-    "OktaAudience": "",
+    "_comment": "Dev only: no authorizer (Prabesh, 2026-11-30). Okta comes back before any real-data environment.",
     "CorsAllowedOrigins": "http://localhost:5173"
   }
 }
