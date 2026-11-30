@@ -32,10 +32,13 @@ How it works:
    (works for scanned PDFs too). Claude reads that text and returns a fixed JSON structure:
    opinion, period, scope, exceptions, subservice orgs, CUECs, and so on. The JSON is saved
    next to the PDF.
-2. **Comparison is plain code**, not AI. Last year's JSON for the same vendor was saved when
-   last year's report was uploaded, so comparing is a field-by-field diff of two JSON files.
-3. **Claude writes only the explanation** of each change (one line, plus a *suggested*
-   positive / negative / neutral tag). The analyst confirms or edits every row.
+2. **Claude compares the two JSON files**, not the PDFs (D-09). Last year's JSON for the same
+   vendor was saved when last year's report was uploaded. Claude gets both JSON files and returns
+   the change list: added, removed, modified and possibly renamed items, each with a one-line
+   explanation and a *suggested* positive / negative / neutral tag.
+3. **No code check of the changes.** Code only parses Claude's output into the diff schema; the
+   change list goes to the analyst as Claude returned it, labelled "suggested". The analyst
+   confirms, edits or rejects every row.
 4. **The Excel file is filled by code** (`openpyxl`) from the reviewed diff.
 
 The tool never approves or rejects a vendor. The Excel output leaves the conclusion and
@@ -90,12 +93,15 @@ Add later only when needed: **Aurora** (if the risk team wants cross-vendor SQL 
     Validation failure or cut-off output → `status=FAILED` with the reason. Never a partial
     result shown as complete.
 
-**E. Compare (code, plus Claude for wording)**
+**E. Compare (Claude)**
 11. `compare` Lambda finds the prior report: **same vendor, same report type (SOC 1 with SOC 1,
     SOC 2 with SOC 2) and same system**, latest period ending before this one. Never another
     vendor. If none: `status=NO_PRIOR`, UI shows the single-report summary only.
-12. Code diffs the two `extraction.json` files (section 7).
-13. One Claude call adds a one-line explanation and a *suggested* impact tag per change.
+12. One Claude call gets both `extraction.json` files (no report text) and returns the diff:
+    every change with category, type, prior and current item references, a one-line
+    explanation and a *suggested* impact tag (section 7).
+13. Code parses the output into the Pydantic `Diff` schema. It does not check the changes
+    themselves (D-09). Parse failure, refusal or cut-off output → `status=FAILED` with the reason.
 14. Saves `diff.json`, sets `status=READY_FOR_REVIEW`.
 
 **F. Review and export**
@@ -348,58 +354,55 @@ Model choice: keep the old D-19 approach. Run Sonnet 5.5 and Opus 5.5 on the sam
 reports and pick the cheaper one that meets accuracy. Opus 5.5 defaults to `medium` effort, so
 set effort explicitly once you test.
 
-## 7. Comparison (code)
+## 7. Comparison (Claude)
 
 Only reports of the **same vendor, same report type and same system** are compared: SOC 1 with
-SOC 1, SOC 2 with SOC 2.
+SOC 1, SOC 2 with SOC 2 (D-24). Claude compares the two structured extractions, never the PDFs
+or the page text (D-09; whole-document comparison stays a baseline only, D-22).
+
+Why Claude and not key matching: vendors reword CUECs, renumber controls and rename subservice
+organisations. Code matching on IDs or text similarity misses these or reports them as one
+removal plus one addition. Claude can match them. The comparison is fully Claude's: code does
+not re-check the changes (D-09, changed 2026-11-30).
 
 ```python
-from datetime import date
+from typing import Literal
+from pydantic import BaseModel
 
-SCALAR_FIELDS = ["opinion", "report_kind", "service_auditor", "period_start", "period_end"]
+class ItemRef(BaseModel):
+    item_id: str          # id of the item in that year's extraction.json
+    page: int
+    excerpt: str          # copied by Claude from that item in the extraction (not re-checked)
 
-def diff(prior, curr) -> list[dict]:
-    changes = []
-    for f in SCALAR_FIELDS:
-        a, b = getattr(prior, f), getattr(curr, f)
-        if a != b:
-            changes.append({"category": f, "type": "modified", "prior": a, "current": b})
+class Change(BaseModel):
+    category: str         # exceptions, cuecs, subservice_orgs, period, opinion, ...
+    change_type: Literal["added", "removed", "modified", "possible_rename"]
+    title: str
+    prior: ItemRef | None
+    current: ItemRef | None
+    explanation: str
+    suggested_impact: Literal["positive", "negative", "neutral"]
 
-    # coverage gap: prior end + 1 day should equal current start
-    if prior.period_end and curr.period_start:
-        gap = (date.fromisoformat(curr.period_start)
-               - date.fromisoformat(prior.period_end)).days - 1
-        if gap > 0:
-            changes.append({"category": "period_gap", "type": "added",
-                            "prior": prior.period_end, "current": curr.period_start,
-                            "detail": f"{gap} days not covered"})
-
-    changes += diff_list("exceptions", prior.exceptions, curr.exceptions,
-                         key=lambda e: (e.control_id or e.description[:60]).lower())
-    changes += diff_list("cuecs", prior.cuecs, curr.cuecs, key=lambda c: normalise(c.text))
-    changes += diff_list("subservice_orgs", prior.subservice_orgs, curr.subservice_orgs,
-                         key=lambda s: s.name.lower())
-    changes += diff_set("in_scope_services", prior.in_scope_services, curr.in_scope_services)
-
-    if curr.report_type == "SOC 1":
-        changes += diff_set("control_objectives",
-                            prior.control_objectives, curr.control_objectives)
-    else:
-        changes += diff_set("trust_services_categories",
-                            prior.trust_services_categories, curr.trust_services_categories)
-    return changes
+class Diff(BaseModel):
+    changes: list[Change]
 ```
 
-`diff_list` returns added / removed / modified items by key. Hard part, unchanged from the old
-design: vendors reword CUECs and renumber controls. Match the exact key first, then text
-similarity (e.g. `rapidfuzz` above a threshold), and flag low-confidence pairs "possible
-rename" for the analyst.
+Inputs to the call: both extractions as JSON (small; no report text), the report type, and the
+list of categories to compare. Output: the `Diff` above, through structured output (D-20, not
+yet run, T-13). Prompt text lives in `backend/prompts/compare_v1.txt` and is versioned with the
+run identity (D-18).
 
-A Type I to Type II change (or the reverse) is itself reported as a change.
+Rules the prompt states and the eval checks: report a period gap when the prior end plus one day
+is not the current start; report a Type I to Type II change (or the reverse); report nothing for
+identical items; use `possible_rename` when wording changed but the obligation looks the same.
 
-Then one Claude call takes the change list (small JSON, no report text) and returns, per change,
-a one-sentence explanation and a suggested `positive | negative | neutral`. The UI labels these
-"suggested". The analyst sets the final value.
+Trade-off: the result is no longer deterministic. Mitigations: pinned model ID and prompt
+version (NFR-06), temperature 0 where the model allows it **[verify]**, the
+eval gate on change recall and precision (T-14), and analyst review of every row.
+
+Cost: one extra Bedrock call per comparison, with two extraction JSON files as input. Expected
+to be much smaller than the extraction call, which reads the full page text. **[unverified;
+measure in T-13]**
 
 ## 8. Data model
 
@@ -466,7 +469,7 @@ drops in without code changes. Prabesh will share the template later.
 |---|---|---|
 | D-01 AWS only, D-02 Claude via Bedrock | Keep | Unchanged |
 | D-08 analyst makes every decision | Keep | Unchanged |
-| D-09 diff in code, model only explains | Keep | Core of the design |
+| D-09 comparison | Changed 2026-11-29, 2026-11-30 | Claude does the comparison; code only parses the output, no code check (section 7) |
 | D-10 citations verified in code | Keep | Against Textract page text |
 | D-14 Textract | Keep, confirmed | Prabesh confirmed 2026-11-26 |
 | D-05 Step Functions | Keep, smaller | 4 steps instead of 7, because Textract is async |

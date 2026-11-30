@@ -21,7 +21,7 @@ Update this file in the same pull request as any change that makes or alters a d
 | D-06 | SharePoint is the source of reports. SharePoint intake is deferred; v1 uses manual upload (architecture §10, T-36). | Where reports are stored today. |
 | D-07 | The UI is custom built. Backend is built first. | No side-by-side evidence review or per-finding sign-off was found in Amazon Quick's documentation (checked 2026-11-22). |
 | D-08 | The analyst makes every decision. The tool never approves or rejects a vendor. | Risk and governance requirement. |
-| D-09 | Year-over-year comparison is computed in code on structured extractions. The model only classifies and explains changes. | Deterministic, testable, and avoids asking a model to compare two long PDFs. |
+| D-09 | Year-over-year comparison is done fully by Claude on the two structured extractions. Code only parses the output into the diff schema (a parse failure fails the run); there is no code check of the changes themselves. Every change is shown to the analyst as suggested. | Code key-matching misses reworded and renamed items. Quality is held by the eval gate (change recall and precision on fixture pairs) and analyst review of every row. Changed from "computed in code" 2026-11-29, then from "Claude compares, code validates" by Prabesh 2026-11-30. |
 | D-10 | Citations are verified in code against extracted page text. | Required to hold the "zero unsupported findings" target. |
 | D-13 | DynamoDB single table `soc-registry` for all data; S3 for PDFs and outputs. No relational database. | Confirmed by Prabesh 2026-11-26. |
 | D-14 | Textract (async, TABLES + LAYOUT) reads every report in v1. Claude receives Textract page text, not the PDF. | Confirmed by Prabesh 2026-11-26. |
