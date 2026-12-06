@@ -176,7 +176,7 @@
       "Next": "Compare"
     },
     "Compare": {
-      "Comment": "Claude compares the two structured extractions; code validates the diff (D-09 as changed 2026-11-29).",
+      "Comment": "Claude compares the two structured extractions (D-09, full AI diff).",
       "Type": "Task",
       "Resource": "arn:aws:states:::lambda:invoke",
       "Parameters": {
