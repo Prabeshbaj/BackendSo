@@ -22,8 +22,9 @@ Python 3.12+, Pydantic v2, boto3, `anthropic[bedrock]` SDK (D-20, proposed; conf
 
 ## Commands (filled in by T-01)
 
-- Tests: `TODO` (e.g. `cd backend && uv run pytest`; one file: `uv run pytest tests/test_diff.py`)
-- Lint and typecheck: `TODO` (e.g. `uv run ruff check . && uv run mypy .`)
+- Tests: `cd backend && uv run pytest`; one file: `uv run pytest tests/test_handlers.py`.
+  `@pytest.mark.aws` tests are skipped by default; run them with `uv run pytest -m aws`.
+- Lint and typecheck: `uv run ruff check . && uv run ruff format --check . && uv run mypy`
 - Evals: `TODO`
 
 ## Layout

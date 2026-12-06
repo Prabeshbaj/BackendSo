@@ -31,6 +31,7 @@ Update this file in the same pull request as any change that makes or alters a d
 | D-25 | MVP report types are SOC 1 and SOC 2, Type I and Type II. | Confirmed by Prabesh 2026-11-26. |
 | D-27 | Two repos: FrontendSO holds the React SPA; BackendSo holds the Python code, all CloudFormation templates (including the SPA hosting stack) and the shared docs. The API contract is mirrored in both. | Confirmed by Prabesh 2026-11-27. |
 | D-28 | Sign-off is by one analyst, once every change has an analyst action. No manager review step. The tool records the sign-off, never a vendor decision. | Confirmed by Prabesh 2026-11-27. |
+| D-29 | Dev environment only: the API is an HTTP API with no authorizer and no sign-in. Okta (D-05a) is added before any shared or real-data environment. Dev is deployed to us-east-2. | Prabesh 2026-11-30, to move fast while Okta details (O-12) are open. The account SCP denies the services in us-east-1. |
 
 ## Proposed
 

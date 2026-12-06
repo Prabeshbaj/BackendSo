@@ -1,0 +1,18 @@
+{
+  "_comment": "Parameter values per stack for the dev environment. Env is added by deploy.sh. Synthetic data only in every environment until O-4 is answered.",
+  "region": "us-east-2",
+  "_region_comment": "The account's service control policy denies Lambda, Step Functions, DynamoDB, KMS, EventBridge, API Gateway, Textract and CloudFormation in us-east-1 and us-west-2; us-east-2 is allowed (probed 2026-11-29). The existing soc-dev-bootstrap and soc-dev-storage stacks are in us-east-2.",
+  "bootstrap": {},
+  "storage": {
+    "CorsAllowedOrigins": "http://localhost:5173"
+  },
+  "pipeline": {
+    "_comment": "Dev assumption, not an approved model (O-2, D-19). us. profile keeps routing inside US regions; global. routing is part of O-2. IDs checked with `aws bedrock list-inference-profiles` in us-east-1 on 2026-11-29.",
+    "BedrockModelId": "us.anthropic.claude-sonnet-5-5",
+    "BedrockFoundationModelId": "anthropic.claude-sonnet-5-5"
+  },
+  "api": {
+    "_comment": "Dev only: no authorizer (Prabesh, 2026-11-30). Okta comes back before any real-data environment.",
+    "CorsAllowedOrigins": "http://localhost:5173"
+  }
+}

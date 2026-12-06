@@ -1,0 +1,234 @@
+{
+  "Comment": "SOC report pipeline: Textract wait loop, collect text, extract, compare (architecture section 5, D-05). Passes S3 keys only, never report text (D-21). ${...} placeholders are filled by DefinitionSubstitutions in pipeline.yaml.",
+  "StartAt": "ParseKey",
+  "TimeoutSeconds": 7200,
+  "States": {
+    "ParseKey": {
+      "Comment": "Key layout is vendors/<vendorId>/<year>/<reportId>/report.pdf (architecture section 8).",
+      "Type": "Pass",
+      "Parameters": {
+        "bucket.$": "$.bucket",
+        "key.$": "$.key",
+        "vendorId.$": "States.ArrayGetItem(States.StringSplit($.key, '/'), 1)",
+        "reportId.$": "States.ArrayGetItem(States.StringSplit($.key, '/'), 3)"
+      },
+      "Next": "StartTextract"
+    },
+    "StartTextract": {
+      "Comment": "Starts an async Textract job. Textract reads the PDF from S3 itself; no Lambda runs while it works.",
+      "Type": "Task",
+      "Resource": "arn:aws:states:::aws-sdk:textract:startDocumentAnalysis",
+      "Parameters": {
+        "DocumentLocation": {
+          "S3Object": {
+            "Bucket.$": "$.bucket",
+            "Name.$": "$.key"
+          }
+        },
+        "FeatureTypes": ["TABLES", "LAYOUT"]
+      },
+      "ResultSelector": {
+        "JobId.$": "$.JobId"
+      },
+      "ResultPath": "$.tx",
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Textract.ThrottlingException",
+            "Textract.ProvisionedThroughputExceededException",
+            "Textract.LimitExceededException",
+            "Textract.InternalServerErrorException"
+          ],
+          "IntervalSeconds": 5,
+          "MaxAttempts": 5,
+          "BackoffRate": 2
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "ResultPath": "$.error",
+          "Next": "MarkFailed"
+        }
+      ],
+      "Next": "Wait"
+    },
+    "Wait": {
+      "Type": "Wait",
+      "Seconds": 30,
+      "Next": "Check"
+    },
+    "Check": {
+      "Comment": "Reads only the job status (MaxResults 1). collect_text pages through the full result.",
+      "Type": "Task",
+      "Resource": "arn:aws:states:::aws-sdk:textract:getDocumentAnalysis",
+      "Parameters": {
+        "JobId.$": "$.tx.JobId",
+        "MaxResults": 1
+      },
+      "ResultSelector": {
+        "status.$": "$.JobStatus"
+      },
+      "ResultPath": "$.check",
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Textract.ThrottlingException",
+            "Textract.ProvisionedThroughputExceededException",
+            "Textract.InternalServerErrorException"
+          ],
+          "IntervalSeconds": 5,
+          "MaxAttempts": 5,
+          "BackoffRate": 2
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "ResultPath": "$.error",
+          "Next": "MarkFailed"
+        }
+      ],
+      "Next": "Done?"
+    },
+    "Done?": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.check.status",
+          "StringEquals": "SUCCEEDED",
+          "Next": "CollectText"
+        },
+        {
+          "Comment": "PARTIAL_SUCCESS is treated as a failure: never a partial result shown as complete.",
+          "Or": [
+            { "Variable": "$.check.status", "StringEquals": "FAILED" },
+            { "Variable": "$.check.status", "StringEquals": "PARTIAL_SUCCESS" }
+          ],
+          "Next": "TextractFailed"
+        }
+      ],
+      "Default": "Wait"
+    },
+    "TextractFailed": {
+      "Type": "Pass",
+      "Parameters": {
+        "Error": "Textract.JobNotSucceeded",
+        "Cause.$": "States.Format('Textract job ended with status {}', $.check.status)"
+      },
+      "ResultPath": "$.error",
+      "Next": "MarkFailed"
+    },
+    "CollectText": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${CollectTextFunctionArn}",
+        "Payload.$": "$"
+      },
+      "ResultSelector": {
+        "pagesKey.$": "$.Payload.pagesKey"
+      },
+      "ResultPath": "$.text",
+      "Retry": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 2,
+          "BackoffRate": 2
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "ResultPath": "$.error",
+          "Next": "MarkFailed"
+        }
+      ],
+      "Next": "Extract"
+    },
+    "Extract": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${ExtractFunctionArn}",
+        "Payload.$": "$"
+      },
+      "ResultSelector": {
+        "extractionKey.$": "$.Payload.extractionKey"
+      },
+      "ResultPath": "$.extraction",
+      "Retry": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "IntervalSeconds": 10,
+          "MaxAttempts": 3,
+          "BackoffRate": 2
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "ResultPath": "$.error",
+          "Next": "MarkFailed"
+        }
+      ],
+      "Next": "Compare"
+    },
+    "Compare": {
+      "Comment": "Claude compares the two structured extractions (D-09, full AI diff).",
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${CompareFunctionArn}",
+        "Payload.$": "$"
+      },
+      "ResultSelector": {
+        "status.$": "$.Payload.status"
+      },
+      "ResultPath": "$.compare",
+      "Retry": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "IntervalSeconds": 10,
+          "MaxAttempts": 2,
+          "BackoffRate": 2
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "ResultPath": "$.error",
+          "Next": "MarkFailed"
+        }
+      ],
+      "End": true
+    },
+    "MarkFailed": {
+      "Comment": "Stores only the error name, never the cause text, so no report content reaches DynamoDB or logs.",
+      "Type": "Task",
+      "Resource": "arn:aws:states:::dynamodb:updateItem",
+      "Parameters": {
+        "TableName": "${RegistryTableName}",
+        "Key": {
+          "PK": { "S.$": "States.Format('VENDOR#{}', $.vendorId)" },
+          "SK": { "S.$": "States.Format('REPORT#{}', $.reportId)" }
+        },
+        "UpdateExpression": "SET #s = :f, failureReason = :r, updatedAt = :t",
+        "ExpressionAttributeNames": { "#s": "status" },
+        "ExpressionAttributeValues": {
+          ":f": { "S": "FAILED" },
+          ":r": { "S.$": "$.error.Error" },
+          ":t": { "S.$": "$$.State.EnteredTime" }
+        }
+      },
+      "ResultPath": null,
+      "Next": "Fail"
+    },
+    "Fail": {
+      "Type": "Fail",
+      "Error": "PipelineFailed",
+      "Cause": "See failureReason on the report item and the execution history."
+    }
+  }
+}

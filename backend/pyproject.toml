@@ -1,0 +1,35 @@
+[project]
+name = "soc-backend"
+version = "0.1.0"
+description = "SOC Report Review Tool backend (Lambda handlers and core logic)"
+requires-python = ">=3.13,<3.14"
+dependencies = []
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+    "ruff>=0.8",
+    "mypy>=1.13",
+    "cfn-lint>=1.20",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+markers = ["aws: calls real AWS (synthetic fixtures only); not run by make check"]
+addopts = "-m 'not aws'"
+
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "S"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S101"]
+
+[tool.mypy]
+python_version = "3.13"
+strict = true
+packages = ["soc", "handlers"]
