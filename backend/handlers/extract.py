@@ -11,8 +11,8 @@ import os
 from typing import Any
 
 import boto3
-from soc.citations import verify_citations
 
+from soc.citations import verify_citations
 from soc.extract import ExtractionError, extract
 
 logger = logging.getLogger()
@@ -30,6 +30,41 @@ def report_type_for(event: dict[str, Any], s3: Any) -> str:
     if rt is None:
         raise ExtractionError("ReportTypeMissing")
     return rt
+
+
+def prior_lookup_key(vendor_id: str, report_type: str, system_name: str) -> str:
+    """GSI2 partition key (D-24): same vendor, same report type, same system."""
+    return f"VENDOR#{vendor_id}#{report_type}#{' '.join(system_name.lower().split())}"
+
+
+def registry_update(
+    event: dict[str, Any],
+    report_type: str,
+    system_name: str,
+    period_end: str | None,
+    extraction_key: str,
+    meta: dict[str, Any],
+) -> dict[str, Any]:
+    sets = ["#s = :s", "reportType = :t", "systemName = :n", "extractionKey = :k"]
+    sets += ["modelId = :m", "promptVersion = :p"]
+    values: dict[str, Any] = {
+        ":s": {"S": "EXTRACTED"},
+        ":t": {"S": report_type},
+        ":n": {"S": system_name},
+        ":k": {"S": extraction_key},
+        ":m": {"S": meta["model"]},
+        ":p": {"S": meta["prompt_version"]},
+    }
+    if period_end:
+        # Sparse GSI2: a report with no stated period end can't be anyone's prior report.
+        sets += ["GSI2PK = :g", "GSI2SK = :e", "periodEnd = :e"]
+        values[":g"] = {"S": prior_lookup_key(event["vendorId"], report_type, system_name)}
+        values[":e"] = {"S": period_end}
+    return {
+        "UpdateExpression": "SET " + ", ".join(sets),
+        "ExpressionAttributeNames": {"#s": "status"},
+        "ExpressionAttributeValues": values,
+    }
 
 
 def run(event: dict[str, Any], s3: Any, bedrock: Any, ddb: Any, model_id: str) -> dict[str, Any]:
@@ -54,14 +89,7 @@ def run(event: dict[str, Any], s3: Any, bedrock: Any, ddb: Any, model_id: str) -
                 "PK": {"S": f"VENDOR#{event['vendorId']}"},
                 "SK": {"S": f"REPORT#{event['reportId']}"},
             },
-            UpdateExpression="SET #s = :s, reportType = :t, modelId = :m, promptVersion = :p",
-            ExpressionAttributeNames={"#s": "status"},
-            ExpressionAttributeValues={
-                ":s": {"S": "EXTRACTED"},
-                ":t": {"S": report_type},
-                ":m": {"S": meta["model"]},
-                ":p": {"S": meta["prompt_version"]},
-            },
+            **registry_update(event, report_type, result.system_name, result.period_end, key, meta),
         )
     unverified = sum(1 for f in flags if not f["verified"])
     logger.info(
