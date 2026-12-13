@@ -45,10 +45,14 @@ if [[ "$STACK" == "bootstrap" ]]; then
 else
   ARTIFACTS="$(aws cloudformation describe-stacks --stack-name "soc-$ENV-bootstrap" \
     --query "Stacks[0].Outputs[?OutputKey=='ArtifactsBucketName'].OutputValue" --output text)"
-  # Stage Lambda code (handlers + soc). Runtime dependencies get installed here once the
-  # handlers need any (T-15 onwards).
+  # Stage Lambda code (handlers, soc, prompts) plus runtime dependencies from uv.lock, built
+  # for the Lambda platform (arm64, Python 3.13; see Architectures and LambdaRuntime).
   rm -rf "$BUILD/lambda" && mkdir -p "$BUILD/lambda"
-  cp -R "$ROOT/backend/handlers" "$ROOT/backend/soc" "$BUILD/lambda/"
+  cp -R "$ROOT/backend/handlers" "$ROOT/backend/soc" "$ROOT/backend/prompts" "$BUILD/lambda/"
+  (cd "$ROOT/backend" && uv export --frozen --no-dev --no-hashes --no-emit-project \
+    -o "$BUILD/requirements.txt" -q)
+  uv pip install -q -r "$BUILD/requirements.txt" --target "$BUILD/lambda" \
+    --python-platform aarch64-manylinux2014 --python-version 3.13 --only-binary :all:
   find "$BUILD/lambda" -name "__pycache__" -type d -prune -exec rm -rf {} +
   DEPLOY_TEMPLATE="$BUILD/$STACK.packaged.yaml"
   echo "== package $STACK -> s3://$ARTIFACTS"
