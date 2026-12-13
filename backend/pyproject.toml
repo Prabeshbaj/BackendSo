@@ -11,6 +11,8 @@ dev = [
     "ruff>=0.8",
     "mypy>=1.13",
     "cfn-lint>=1.20",
+    "boto3>=1.35",
+    "moto[s3,dynamodb]>=5",
 ]
 
 [tool.pytest.ini_options]
@@ -33,3 +35,8 @@ select = ["E", "F", "I", "B", "UP", "S"]
 python_version = "3.13"
 strict = true
 packages = ["soc", "handlers"]
+
+[[tool.mypy.overrides]]
+# boto3 ships no type hints; clients are typed as Any at the call sites.
+module = ["boto3", "boto3.*", "botocore", "botocore.*", "moto", "moto.*"]
+ignore_missing_imports = true

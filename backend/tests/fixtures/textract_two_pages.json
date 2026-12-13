@@ -1,0 +1,36 @@
+{
+  "_comment": "Hand-made synthetic Textract GetDocumentAnalysis responses (two NextToken pages). Not from any real report.",
+  "responses": [
+    {
+      "JobStatus": "SUCCEEDED",
+      "NextToken": "t1",
+      "DocumentMetadata": {"Pages": 2},
+      "Blocks": [
+        {"Id": "p1", "BlockType": "PAGE", "Page": 1},
+        {"Id": "l1", "BlockType": "LINE", "Page": 1, "Text": "Independent Service Auditor's Report"},
+        {"Id": "l2", "BlockType": "LINE", "Page": 1, "Text": "Example Vendor Inc. (synthetic)"},
+        {"Id": "t1", "BlockType": "TABLE", "Page": 1, "Relationships": [{"Type": "CHILD", "Ids": ["c11", "c12", "c13", "c21", "c22", "c23"]}]},
+        {"Id": "c11", "BlockType": "CELL", "Page": 1, "RowIndex": 1, "ColumnIndex": 1, "Relationships": [{"Type": "CHILD", "Ids": ["w1"]}]},
+        {"Id": "c12", "BlockType": "CELL", "Page": 1, "RowIndex": 1, "ColumnIndex": 2, "Relationships": [{"Type": "CHILD", "Ids": ["w2"]}]},
+        {"Id": "c13", "BlockType": "CELL", "Page": 1, "RowIndex": 1, "ColumnIndex": 3, "Relationships": [{"Type": "CHILD", "Ids": ["w3"]}]}
+      ]
+    },
+    {
+      "JobStatus": "SUCCEEDED",
+      "DocumentMetadata": {"Pages": 2},
+      "Blocks": [
+        {"Id": "c21", "BlockType": "CELL", "Page": 1, "RowIndex": 2, "ColumnIndex": 1, "Relationships": [{"Type": "CHILD", "Ids": ["w4"]}]},
+        {"Id": "c22", "BlockType": "CELL", "Page": 1, "RowIndex": 2, "ColumnIndex": 2, "Relationships": [{"Type": "CHILD", "Ids": ["w5", "w6"]}]},
+        {"Id": "c23", "BlockType": "CELL", "Page": 1, "RowIndex": 2, "ColumnIndex": 3},
+        {"Id": "w1", "BlockType": "WORD", "Page": 1, "Text": "Control"},
+        {"Id": "w2", "BlockType": "WORD", "Page": 1, "Text": "Test"},
+        {"Id": "w3", "BlockType": "WORD", "Page": 1, "Text": "Result"},
+        {"Id": "w4", "BlockType": "WORD", "Page": 1, "Text": "CC6.1"},
+        {"Id": "w5", "BlockType": "WORD", "Page": 1, "Text": "Inspected"},
+        {"Id": "w6", "BlockType": "WORD", "Page": 1, "Text": "logs"},
+        {"Id": "p2", "BlockType": "PAGE", "Page": 2},
+        {"Id": "l3", "BlockType": "LINE", "Page": 2, "Text": "No exceptions noted."}
+      ]
+    }
+  ]
+}
