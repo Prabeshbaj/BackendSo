@@ -5,8 +5,9 @@ against current AWS documentation or InfoSec.
 
 ## Data
 
-- Real SOC reports are not used anywhere until InfoSec and Legal approve (O-4). Until then:
-  synthetic fixtures only, in every account and every repo.
+- Real SOC reports may be processed in the dev AWS account for testing (Prabesh, 2026-12-13);
+  InfoSec and Legal approval (O-4) is still open. Real reports, their text and real vendor
+  names never go into a repo; fixtures and evals stay synthetic.
 - Report content stays in the firm's AWS accounts; Claude is called only through Bedrock
   (D-02, NFR-01). Account, region and cross-region routing are open (O-2).
 - S3 and DynamoDB are encrypted with a customer-managed KMS key; buckets block public access

@@ -19,5 +19,5 @@ FR-xx, NFR-xx
 - [ ] `spec-reviewer` agent run; gaps fixed or explained
 
 ## Safety
-- [ ] Synthetic data only. No real SOC report content, vendor names or PDFs
+- [ ] No real SOC report content, vendor names or PDFs committed (fixtures stay synthetic)
 - [ ] No code path approves, rejects or scores a vendor
