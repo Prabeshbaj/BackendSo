@@ -20,7 +20,9 @@ citation checked in code and the model ID and prompt version recorded.
 
 ## Open items and assumptions
 - **O-2 / O-13 / D-19:** dev uses the `bedrock-runtime` client (`AnthropicBedrock`) with
-  `us.anthropic.claude-sonnet-5-5` from `infra/params/dev.json`. Dev assumption, not approved.
+  `us.anthropic.claude-sonnet-4-6` from `infra/params/dev.json` (Prabesh, 2026-12-13). Dev
+  assumption, not approved. Bedrock takes API version 2026-10-21 only for Claude 4.7+, so the
+  backend pins `anthropic<2` while dev uses 4.6.
 - **Report type for files dropped straight into S3:** taken from object metadata
   `report-type: soc1|soc2`; missing means the run fails with `ReportTypeMissing`. The API upload
   flow will pass `reportType` instead. Confirm with Prabesh.

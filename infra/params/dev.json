@@ -7,9 +7,9 @@
     "CorsAllowedOrigins": "http://localhost:5173"
   },
   "pipeline": {
-    "_comment": "Dev assumption, not an approved model (O-2, D-19). us. profile keeps routing inside US regions; global. routing is part of O-2. IDs checked with `aws bedrock list-inference-profiles` in us-east-1 on 2026-11-29.",
-    "BedrockModelId": "us.anthropic.claude-sonnet-5-5",
-    "BedrockFoundationModelId": "anthropic.claude-sonnet-5-5"
+    "_comment": "Dev assumption, not an approved model (O-2, D-19). Prabesh chose Claude Sonnet 4.6 for dev on 2026-12-13. us. profile keeps routing inside US regions (us-east-1, us-east-2, us-west-2); global. routing is part of O-2. Bedrock accepts API version 2026-10-21 only for Claude 4.7+, so backend pins anthropic<2 while on 4.6.",
+    "BedrockModelId": "us.anthropic.claude-sonnet-4-6",
+    "BedrockFoundationModelId": "anthropic.claude-sonnet-4-6"
   },
   "api": {
     "_comment": "Dev only: no authorizer (Prabesh, 2026-11-30). Okta comes back before any real-data environment.",

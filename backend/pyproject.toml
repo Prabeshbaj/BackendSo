@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "SOC Report Review Tool backend (Lambda handlers and core logic)"
 requires-python = ">=3.13,<3.14"
 dependencies = [
-    "anthropic[bedrock]>=2.20.0",
+    "anthropic[bedrock]>=1,<2",
     "pydantic>=2.14.4",
 ]
 
